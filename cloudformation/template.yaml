@@ -4,6 +4,7 @@ Description: >-
   Root CloudFormation template for the Serverless Coffee Inventory application. Creates:
    - DynamoDB table for inventory data, with streams and optional KMS encryption
    - GET, POST, PUT and DELETE inventory Lambda functions, each with its own log group and IAM role
+   - API Gateway HTTP API for the inventory endpoints, with a stage and GET, POST, PUT and DELETE Lambda integrations
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -663,6 +664,238 @@ Resources:
           Value: RootStack
       TimeoutInMinutes: 10
 
+  InventoryHttpApi:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested API Gateway HTTP API CloudFormation template to create the HTTP API that fronts the inventory Lambda functions"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create API Gateway HTTP APIs"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-api-gateway-http-api/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        ApiBaseName: "coffee-inventory-api"
+        Environment: !Ref Environment
+        ApiDescription: !Sub "${LambdaBaseName} HTTP API for ${Environment}"
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryHttpApi
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryHttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Auto-deploying stage for the inventory HTTP API, named after the environment, so the routes are invocable at a stage URL"
+    Properties:
+      ApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+      StageName: !Ref Environment
+      AutoDeploy: true
+
+  InventoryGetItemIntegration:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn:
+      - InventoryHttpApiStage
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested HTTP API integration CloudFormation template to route GET /inventory to the GET inventory Lambda function"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CiSuffix must stay empty so the nested template attaches to the existing HTTP API and Lambda function instead of creating CI resources"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-api-gateway-http-api-integration/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        Environment: !Ref Environment
+        StageName: !Ref Environment
+        RouteKey: "GET /inventory"
+        LambdaFunctionArn: !GetAtt InventoryGetItemLambda.Outputs.FunctionArn
+        HttpApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+        ApiDescription: "Route GET /inventory to the GET inventory Lambda function"
+        CiSuffix: ""
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryGetItemIntegration
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryPostItemIntegration:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn:
+      - InventoryHttpApiStage
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested HTTP API integration CloudFormation template to route POST /inventory to the POST inventory Lambda function"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CiSuffix must stay empty so the nested template attaches to the existing HTTP API and Lambda function instead of creating CI resources"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-api-gateway-http-api-integration/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        Environment: !Ref Environment
+        StageName: !Ref Environment
+        RouteKey: "POST /inventory"
+        LambdaFunctionArn: !GetAtt InventoryPostItemLambda.Outputs.FunctionArn
+        HttpApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+        ApiDescription: "Route POST /inventory to the POST inventory Lambda function"
+        CiSuffix: ""
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryPostItemIntegration
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryPutItemIntegration:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn:
+      - InventoryHttpApiStage
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested HTTP API integration CloudFormation template to route PUT /inventory/{coffeeId} to the PUT inventory Lambda function"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CiSuffix must stay empty so the nested template attaches to the existing HTTP API and Lambda function instead of creating CI resources"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-api-gateway-http-api-integration/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        Environment: !Ref Environment
+        StageName: !Ref Environment
+        RouteKey: "PUT /inventory/{coffeeId}"
+        LambdaFunctionArn: !GetAtt InventoryPutItemLambda.Outputs.FunctionArn
+        HttpApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+        ApiDescription: "Route PUT /inventory/{coffeeId} to the PUT inventory Lambda function"
+        CiSuffix: ""
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryPutItemIntegration
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryDeleteItemIntegration:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn:
+      - InventoryHttpApiStage
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested HTTP API integration CloudFormation template to route DELETE /inventory/{coffeeId} to the DELETE inventory Lambda function"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CiSuffix must stay empty so the nested template attaches to the existing HTTP API and Lambda function instead of creating CI resources"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-api-gateway-http-api-integration/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        Environment: !Ref Environment
+        StageName: !Ref Environment
+        RouteKey: "DELETE /inventory/{coffeeId}"
+        LambdaFunctionArn: !GetAtt InventoryDeleteItemLambda.Outputs.FunctionArn
+        HttpApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+        ApiDescription: "Route DELETE /inventory/{coffeeId} to the DELETE inventory Lambda function"
+        CiSuffix: ""
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryDeleteItemIntegration
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryGetItemInvokePermission:
+    Type: AWS::Lambda::Permission
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Allows the HTTP API to invoke the GET inventory Lambda function"
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt InventoryGetItemLambda.Outputs.FunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub
+        - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+        - ApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+
+  InventoryPostItemInvokePermission:
+    Type: AWS::Lambda::Permission
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Allows the HTTP API to invoke the POST inventory Lambda function"
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt InventoryPostItemLambda.Outputs.FunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub
+        - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+        - ApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+
+  InventoryPutItemInvokePermission:
+    Type: AWS::Lambda::Permission
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Allows the HTTP API to invoke the PUT inventory Lambda function"
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt InventoryPutItemLambda.Outputs.FunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub
+        - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+        - ApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+
+  InventoryDeleteItemInvokePermission:
+    Type: AWS::Lambda::Permission
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Allows the HTTP API to invoke the DELETE inventory Lambda function"
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt InventoryDeleteItemLambda.Outputs.FunctionName
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub
+        - "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*/*"
+        - ApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+
 Outputs:
   InventoryDynamoDBTableStackId:
     Description: "ID of the nested stack that creates the DynamoDB table"
@@ -815,3 +1048,31 @@ Outputs:
   InventoryDeleteItemLambdaArn:
     Description: "ARN of the InventoryDeleteItemLambda function"
     Value: !GetAtt InventoryDeleteItemLambda.Outputs.FunctionArn
+
+  InventoryHttpApiStackId:
+    Description: "ID of the nested stack that creates the InventoryHttpApi HTTP API"
+    Value: !Ref InventoryHttpApi
+
+  InventoryHttpApiId:
+    Description: "ID of the InventoryHttpApi HTTP API"
+    Value: !GetAtt InventoryHttpApi.Outputs.HttpApiId
+
+  InventoryHttpApiEndpoint:
+    Description: "Default execute-api endpoint of the InventoryHttpApi HTTP API"
+    Value: !GetAtt InventoryHttpApi.Outputs.HttpApiEndpoint
+
+  InventoryGetItemUrl:
+    Description: "Invoke URL for GET /inventory"
+    Value: !GetAtt InventoryGetItemIntegration.Outputs.HelloUrl
+
+  InventoryPostItemUrl:
+    Description: "Invoke URL for POST /inventory"
+    Value: !GetAtt InventoryPostItemIntegration.Outputs.HelloUrl
+
+  InventoryPutItemUrl:
+    Description: "Invoke URL for PUT /inventory/{coffeeId}"
+    Value: !GetAtt InventoryPutItemIntegration.Outputs.HelloUrl
+
+  InventoryDeleteItemUrl:
+    Description: "Invoke URL for DELETE /inventory/{coffeeId}"
+    Value: !GetAtt InventoryDeleteItemIntegration.Outputs.HelloUrl
