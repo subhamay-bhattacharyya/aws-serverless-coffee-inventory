@@ -1,5 +1,5 @@
 name: Build and Deploy Lambda
-run-name: Deploy Serverless Inventory Lambda Functions by ${{ github.actor }}
+run-name: Deploy Lambda Functions by ${{ github.actor }}
 
 on:
   workflow_dispatch:
@@ -45,7 +45,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   deploy:
-    name: Build and deploy Serverless Inventory Lambda Functions
+    name: Build and deploy Lambda Functions
     needs: config
     uses: subhamay-bhattacharyya-gha/lambda-build-deploy-reusable-wf/.github/workflows/build-deploy-lambda.yaml@main
     with:

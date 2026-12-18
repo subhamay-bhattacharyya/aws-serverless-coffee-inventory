@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 
-Description: |
-  Root CloudFormation template for Serverless Inventory Management on AWS (Performance Efficiency Pillar). Creates:
-  - DynamoDB table for coffee shop inventory
+Description: >-
+  Root CloudFormation template for the Serverless Coffee Inventory application. Creates:
+   - DynamoDB table for inventory data, with streams and optional KMS encryption
+   - GET, POST, PUT and DELETE inventory Lambda functions, each with its own log group and IAM role
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -10,13 +11,22 @@ Metadata:
       - Label:
           default: "Nested Stack Configuration"
         Parameters:
-          - NestedTemplatesBucketUrl
+          - NestedStacksS3BucketName
       - Label:
-          default: "Common Configuration"
+          default: "Project Configuration"
         Parameters:
           - ProjectName
           - Environment
-          - CiSuffix
+      - Label:
+          default: "Encryption Configuration"
+        Parameters:
+          - KmsKeyArn
+          - KmsKey
+      - Label:
+          default: "Lambda Configuration"
+        Parameters:
+          - LambdaBaseName
+          - LambdaRoleBaseName
       - Label:
           default: "DynamoDB Table Configuration"
         Parameters:
@@ -25,70 +35,101 @@ Metadata:
           - ProvisionedReadCapacity
           - ProvisionedWriteCapacity
       - Label:
-          default: "Streams & Recovery Configuration"
+          default: "Advanced Configuration"
         Parameters:
-          - EnableStreams
-          - StreamViewType
-          - EnablePointInTimeRecovery
-      - Label:
-          default: "Encryption Configuration"
-        Parameters:
-          - KmsKey
+          - CiSuffix
     ParameterLabels:
-      NestedTemplatesBucketUrl:
-        default: "Nested Templates S3 URL"
+      NestedStacksS3BucketName:
+        default: "S3 Bucket Name"
       ProjectName:
         default: "Project Name"
       Environment:
         default: "Environment"
+      KmsKeyArn:
+        default: "KMS Key ARN"
+      CiSuffix:
+        default: "CI Suffix"
+      LambdaBaseName:
+        default: "Lambda Base Name"
+      LambdaRoleBaseName:
+        default: "Lambda Execution Role Base Name"
       TableBaseName:
         default: "Table Base Name"
       BillingMode:
         default: "Billing Mode"
       ProvisionedReadCapacity:
-        default: "Read Capacity Units"
+        default: "Provisioned Read Capacity Units"
       ProvisionedWriteCapacity:
-        default: "Write Capacity Units"
-      CiSuffix:
-        default: "CI Suffix"
-      EnableStreams:
-        default: "Enable DynamoDB Streams"
-      StreamViewType:
-        default: "Stream View Type"
-      EnablePointInTimeRecovery:
-        default: "Enable PITR"
+        default: "Provisioned Write Capacity Units"
       KmsKey:
-        default: "KMS Key (ARN / Alias)"
+        default: "KMS Key for DynamoDB (Name / Alias / ARN)"
 
 Parameters:
-  NestedTemplatesBucketUrl:
+  NestedStacksS3BucketName:
     Type: String
-    Default: "https://subhamay-cfn-templates-bucket-270453428528-us-east-1.s3.us-east-1.amazonaws.com"
-    Description: "S3 URL base for nested stack templates"
-    MinLength: 10
+    Default: "subhamay-cfn-templates-bucket-270453428528-us-east-1"
+    Description: "S3 bucket name where the nested CloudFormation template is stored"
+    MinLength: 3
+    MaxLength: 63
+    AllowedPattern: "^[a-z0-9][a-z0-9.-]*[a-z0-9]$"
+    ConstraintDescription: "S3 bucket name must be 3-63 characters, start and end with lowercase letter or number, and can contain hyphens and dots"
 
   ProjectName:
     Type: String
-    Default: "proj-ztc"
-    Description: "Project name to use as a table prefix"
+    Default: "ztc-proj"
+    Description: "Project name to use as a resource name prefix"
     MinLength: 1
     MaxLength: 20
     AllowedPattern: "^[a-z0-9-]+$"
     ConstraintDescription: "Project name must be lowercase letters, numbers, and hyphens only"
 
+  KmsKeyArn:
+    Type: String
+    Default: "arn:aws:kms:us-east-1:269235677084:key/e691f177-0403-4b15-b9a7-50b57b204140"
+    AllowedPattern: "^(alias/[a-zA-Z0-9_-]+|arn:aws:kms:[a-z0-9-]+:[0-9]+:key/[a-zA-Z0-9-]+|[a-zA-Z0-9_-]+)?$"
+    ConstraintDescription: "CloudWatch Logs KMS Key can be a key name (auto-converted to alias/<name>), a KMS key alias (alias/my-key), a full KMS key ARN, or left empty for no KMS encryption"
+    Description: "Optional KMS key for encrypting the Lambda CloudWatch Logs log group. Leave empty for no KMS encryption."
+
   Environment:
     Type: String
     Default: devl
-    AllowedValues: [devl, stag, prod]
-    Description: "Deployment environment"
+    AllowedValues:
+      - devl
+      - test
+      - prod
+    Description: "Deployment environment for the stack resources"
+
+  CiSuffix:
+    Type: String
+    Default: ""
+    Description: "Optional CI suffix to append to resource names"
+
+  LambdaBaseName:
+    Type: String
+    Default: "coffee-inventory"
+    MinLength: 1
+    MaxLength: 40
+    AllowedPattern: "^[a-zA-Z0-9_-]+$"
+    ConstraintDescription: "Lambda base name must be 1-40 characters and can only contain letters, numbers, hyphens, and underscores"
+    Description: "Base name for the coffee inventory Lambda function and its log group (project, environment, and region will be prefixed/appended)"
+
+  LambdaRoleBaseName:
+    Type: String
+    Default: "coffee-inventory-lambda"
+    MinLength: 1
+    MaxLength: 64
+    AllowedPattern: "^[a-zA-Z0-9_-]+$"
+    ConstraintDescription: "Lambda execution role base name must be 1-64 characters and can only contain letters, numbers, hyphens, and underscores"
+    Description: "Base name for the coffee inventory Lambda execution IAM role"
 
   TableBaseName:
     Type: String
-    Default: coffee-shop
-    Description: "Base name for the DynamoDB Orders table"
+    Default: "coffee-inventory"
     MinLength: 1
     MaxLength: 20
     AllowedPattern: "^[a-z0-9-]+$"
+    ConstraintDescription: "Table base name must be 1-20 characters and can only contain lowercase letters, numbers, and hyphens"
+    Description: "Base name for the DynamoDB table (project name, environment, and region are prefixed/appended)"
 
   BillingMode:
     Type: String
@@ -110,53 +151,32 @@ Parameters:
     MaxValue: 40000
     Description: "Write capacity units (only used if BillingMode is PROVISIONED)"
 
-  EnableStreams:
-    Type: String
-    Default: 'true'
-    AllowedValues: ['true', 'false']
-    Description: "Enable DynamoDB Streams to capture order events for EventBridge Pipes"
-
-  StreamViewType:
-    Type: String
-    Default: NEW_AND_OLD_IMAGES
-    AllowedValues: [KEYS_ONLY, NEW_IMAGE, OLD_IMAGE, NEW_AND_OLD_IMAGES]
-    Description: "Stream record type: KEYS_ONLY, NEW_IMAGE, OLD_IMAGE, or NEW_AND_OLD_IMAGES"
-
-  EnablePointInTimeRecovery:
-    Type: String
-    Default: 'false'
-    AllowedValues: ['true', 'false']
-    Description: "Enable point-in-time recovery for orders data protection"
-
   KmsKey:
     Type: String
-    Default: ''
+    Default: ""
     AllowedPattern: "^(alias/[a-zA-Z0-9_-]+|arn:aws:kms:[a-z0-9-]+:[0-9]+:key/[a-zA-Z0-9_-]+|[a-zA-Z0-9_-]+)?$"
     ConstraintDescription: "KMS Key can be a key name, alias (alias/my-key), or ARN, or leave empty for AWS managed encryption"
-    Description: "Optional KMS Key for DynamoDB table encryption (empty = AWS managed encryption)"
-
-  CiSuffix:
-    Type: String
-    Default: ""
-    Description: "Optional CI suffix to append to table name for unique deployments (e.g., pipeline-id)"
+    Description: "Optional KMS Key for DynamoDB table encryption. Leave empty for AWS managed encryption."
 
 Conditions:
+  HasCiSuffix: !Not [!Equals [!Ref CiSuffix, ""]]
+  HasCWLogGroupKmsKey: !Not [!Equals [!Ref KmsKeyArn, ""]]
   HasKmsKey: !Not [!Equals [!Ref KmsKey, ""]]
 
 Resources:
-  CoffeeShopDynamoDBNestedStack:
+  InventoryDynamoDBTable:
     Type: AWS::CloudFormation::Stack
     DeletionPolicy: Delete
     UpdateReplacePolicy: Delete
     Metadata:
       com.aws.cloudformation.Context:
-        why: "Invokes the nested DynamoDB CloudFormation template to create an Orders table with event streams, encryption, and PITR enabled for event-driven order processing"
+        why: "Invokes the nested DynamoDB CloudFormation template to create an inventory table with event streams, encryption, and PITR enabled for event-driven processing"
         must:
           - "Nested template must be accessible at the specified S3 location"
           - "IAM principal must have s3:GetObject permission on the template S3 bucket"
           - "CloudFormation service must have permission to create DynamoDB tables, streams, and KMS resources"
     Properties:
-      TemplateURL: !Sub '${NestedTemplatesBucketUrl}/cfn-nested-aws-dynamodb-table/template.yaml'
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-dynamodb-table/template.yaml"
       Parameters:
         ProjectName: !Ref ProjectName
         TableBaseName: !Ref TableBaseName
@@ -167,9 +187,6 @@ Resources:
         ProvisionedWriteCapacity: !Ref ProvisionedWriteCapacity
         PartitionKeyName: 'coffeeId'
         PartitionKeyType: 'S'
-        EnableStreams: !Ref EnableStreams
-        StreamViewType: !Ref StreamViewType
-        EnablePointInTimeRecovery: !Ref EnablePointInTimeRecovery
         KmsKey: !If [HasKmsKey, !Ref KmsKey, '']
       Tags:
         - Key: Environment
@@ -177,20 +194,624 @@ Resources:
         - Key: Project
           Value: !Ref ProjectName
         - Key: Component
-          Value: CoffeeShopDatabase
+          Value: InventoryDatabase
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 10
+
+  InventoryGetItemLogGroup:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested CloudWatch Logs CloudFormation template to create the log group for the GET inventory Lambda function"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create CloudWatch Logs resources"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-cloudwatch-log-group/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        CustomLogGroupName: !If
+          - HasCiSuffix
+          - !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-get-${Environment}-${AWS::Region}-${CiSuffix}"
+          - !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-get-${Environment}-${AWS::Region}"
+        RetentionInDays: 14
+        KmsKeyIdOrAlias: !If [HasCWLogGroupKmsKey, !Ref KmsKeyArn, ""]
+        Environment: !Ref Environment
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryGetItemLogGroup
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryGetItemRole:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested IAM role CloudFormation template to create the execution role for the GET inventory Lambda function with DynamoDB read-only, KMS, and CloudWatch Logs permissions"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create IAM roles and inline policies"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-iam-roles-policies/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        RoleName: !Sub "${LambdaRoleBaseName}-get"
+        Environment: !Ref Environment
+        AssumeRolePrincipal: "lambda.amazonaws.com"
+        EnableLambdaBasicExecutionPolicy: "true"
+        EnableKMSPolicy: "true"
+        KMSKeyArn: !Ref KmsKeyArn
+        EnableDynamoDBReadOnlyPolicy: "true"
+        EnableDynamoDBReadWritePolicy: "false"
+        DynamoDBTableArn: !GetAtt InventoryDynamoDBTable.Outputs.TableArn
+        EnableSQSPolicy: "false"
+        EnableTextractPolicy: "false"
+        EnableS3ReadOnlyPolicy: "false"
+        LambdaBasicExecutionLogGroupArn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${LambdaBaseName}-get-${Environment}-${AWS::Region}:*"
+        CiSuffix: !Ref CiSuffix
+
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryGetItemRole
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryGetItemLambda:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn:
+      - InventoryGetItemLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested Lambda function CloudFormation template to create the GET inventory function using the IAM execution role and log group created by the other nested stacks"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create Lambda functions"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-lambda-function/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        LambdaFunctionBaseName: !Sub "${LambdaBaseName}-get"
+        LambdaFunctionDescription: "Handles GET requests for inventory items"
+        Environment: !Ref Environment
+        Runtime: "python3.12"
+        Handler: "lambda_function.handler"
+        MemorySize: "256"
+        Timeout: "60"
+        IAMRoleArn: !GetAtt InventoryGetItemRole.Outputs.RoleArn
+        LambdaLogGroup: !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-get-${Environment}-${AWS::Region}"
+        CiSuffix: !Ref CiSuffix
+        CreateSqsQueue: "false"
+        EnvironmentNameValue: !Ref Environment
+        CustomNameValue: !GetAtt InventoryDynamoDBTable.Outputs.TableName
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryGetItemLambda
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 10
+
+  InventoryPostItemLogGroup:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested CloudWatch Logs CloudFormation template to create the log group for the POST inventory Lambda function"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create CloudWatch Logs resources"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-cloudwatch-log-group/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        CustomLogGroupName: !If
+          - HasCiSuffix
+          - !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-post-${Environment}-${AWS::Region}-${CiSuffix}"
+          - !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-post-${Environment}-${AWS::Region}"
+        RetentionInDays: 14
+        KmsKeyIdOrAlias: !If [HasCWLogGroupKmsKey, !Ref KmsKeyArn, ""]
+        Environment: !Ref Environment
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryPostItemLogGroup
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryPostItemRole:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested IAM role CloudFormation template to create the execution role for the POST inventory Lambda function with DynamoDB read-write, KMS, and CloudWatch Logs permissions"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create IAM roles and inline policies"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-iam-roles-policies/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        RoleName: !Sub "${LambdaRoleBaseName}-post"
+        Environment: !Ref Environment
+        AssumeRolePrincipal: "lambda.amazonaws.com"
+        EnableLambdaBasicExecutionPolicy: "true"
+        EnableKMSPolicy: "true"
+        KMSKeyArn: !Ref KmsKeyArn
+        EnableDynamoDBReadOnlyPolicy: "false"
+        EnableDynamoDBReadWritePolicy: "true"
+        DynamoDBTableArn: !GetAtt InventoryDynamoDBTable.Outputs.TableArn
+        EnableSQSPolicy: "false"
+        EnableTextractPolicy: "false"
+        EnableS3ReadOnlyPolicy: "false"
+        LambdaBasicExecutionLogGroupArn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${LambdaBaseName}-post-${Environment}-${AWS::Region}:*"
+        CiSuffix: !Ref CiSuffix
+
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryPostItemRole
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryPostItemLambda:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn:
+      - InventoryPostItemLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested Lambda function CloudFormation template to create the POST inventory function using the IAM execution role and log group created by the other nested stacks"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create Lambda functions"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-lambda-function/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        LambdaFunctionBaseName: !Sub "${LambdaBaseName}-post"
+        LambdaFunctionDescription: "Handles POST requests to create inventory items"
+        Environment: !Ref Environment
+        Runtime: "python3.12"
+        Handler: "lambda_function.handler"
+        MemorySize: "256"
+        Timeout: "60"
+        IAMRoleArn: !GetAtt InventoryPostItemRole.Outputs.RoleArn
+        LambdaLogGroup: !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-post-${Environment}-${AWS::Region}"
+        CiSuffix: !Ref CiSuffix
+        CreateSqsQueue: "false"
+        EnvironmentNameValue: !Ref Environment
+        CustomNameValue: !GetAtt InventoryDynamoDBTable.Outputs.TableName
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryPostItemLambda
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 10
+
+  InventoryPutItemLogGroup:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested CloudWatch Logs CloudFormation template to create the log group for the PUT inventory Lambda function"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create CloudWatch Logs resources"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-cloudwatch-log-group/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        CustomLogGroupName: !If
+          - HasCiSuffix
+          - !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-put-${Environment}-${AWS::Region}-${CiSuffix}"
+          - !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-put-${Environment}-${AWS::Region}"
+        RetentionInDays: 14
+        KmsKeyIdOrAlias: !If [HasCWLogGroupKmsKey, !Ref KmsKeyArn, ""]
+        Environment: !Ref Environment
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryPutItemLogGroup
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryPutItemRole:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested IAM role CloudFormation template to create the execution role for the PUT inventory Lambda function with DynamoDB read-write, KMS, and CloudWatch Logs permissions"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create IAM roles and inline policies"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-iam-roles-policies/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        RoleName: !Sub "${LambdaRoleBaseName}-put"
+        Environment: !Ref Environment
+        AssumeRolePrincipal: "lambda.amazonaws.com"
+        EnableLambdaBasicExecutionPolicy: "true"
+        EnableKMSPolicy: "true"
+        KMSKeyArn: !Ref KmsKeyArn
+        EnableDynamoDBReadOnlyPolicy: "false"
+        EnableDynamoDBReadWritePolicy: "true"
+        DynamoDBTableArn: !GetAtt InventoryDynamoDBTable.Outputs.TableArn
+        EnableSQSPolicy: "false"
+        EnableTextractPolicy: "false"
+        EnableS3ReadOnlyPolicy: "false"
+        LambdaBasicExecutionLogGroupArn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${LambdaBaseName}-put-${Environment}-${AWS::Region}:*"
+        CiSuffix: !Ref CiSuffix
+
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryPutItemRole
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryPutItemLambda:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn:
+      - InventoryPutItemLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested Lambda function CloudFormation template to create the PUT inventory function using the IAM execution role and log group created by the other nested stacks"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create Lambda functions"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-lambda-function/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        LambdaFunctionBaseName: !Sub "${LambdaBaseName}-put"
+        LambdaFunctionDescription: "Handles PUT requests to update inventory items"
+        Environment: !Ref Environment
+        Runtime: "python3.12"
+        Handler: "lambda_function.handler"
+        MemorySize: "256"
+        Timeout: "60"
+        IAMRoleArn: !GetAtt InventoryPutItemRole.Outputs.RoleArn
+        LambdaLogGroup: !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-put-${Environment}-${AWS::Region}"
+        CiSuffix: !Ref CiSuffix
+        CreateSqsQueue: "false"
+        EnvironmentNameValue: !Ref Environment
+        CustomNameValue: !GetAtt InventoryDynamoDBTable.Outputs.TableName
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryPutItemLambda
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 10
+
+  InventoryDeleteItemLogGroup:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested CloudWatch Logs CloudFormation template to create the log group for the DELETE inventory Lambda function"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create CloudWatch Logs resources"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-cloudwatch-log-group/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        CustomLogGroupName: !If
+          - HasCiSuffix
+          - !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-delete-${Environment}-${AWS::Region}-${CiSuffix}"
+          - !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-delete-${Environment}-${AWS::Region}"
+        RetentionInDays: 14
+        KmsKeyIdOrAlias: !If [HasCWLogGroupKmsKey, !Ref KmsKeyArn, ""]
+        Environment: !Ref Environment
+        CiSuffix: !Ref CiSuffix
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryDeleteItemLogGroup
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryDeleteItemRole:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested IAM role CloudFormation template to create the execution role for the DELETE inventory Lambda function with DynamoDB read-write, KMS, and CloudWatch Logs permissions"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create IAM roles and inline policies"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-iam-roles-policies/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        RoleName: !Sub "${LambdaRoleBaseName}-delete"
+        Environment: !Ref Environment
+        AssumeRolePrincipal: "lambda.amazonaws.com"
+        EnableLambdaBasicExecutionPolicy: "true"
+        EnableKMSPolicy: "true"
+        KMSKeyArn: !Ref KmsKeyArn
+        EnableDynamoDBReadOnlyPolicy: "false"
+        EnableDynamoDBReadWritePolicy: "true"
+        DynamoDBTableArn: !GetAtt InventoryDynamoDBTable.Outputs.TableArn
+        EnableSQSPolicy: "false"
+        EnableTextractPolicy: "false"
+        EnableS3ReadOnlyPolicy: "false"
+        LambdaBasicExecutionLogGroupArn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-${LambdaBaseName}-delete-${Environment}-${AWS::Region}:*"
+        CiSuffix: !Ref CiSuffix
+
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryDeleteItemRole
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 5
+
+  InventoryDeleteItemLambda:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn:
+      - InventoryDeleteItemLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested Lambda function CloudFormation template to create the DELETE inventory function using the IAM execution role and log group created by the other nested stacks"
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create Lambda functions"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-lambda-function/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        LambdaFunctionBaseName: !Sub "${LambdaBaseName}-delete"
+        LambdaFunctionDescription: "Handles DELETE requests for inventory items"
+        Environment: !Ref Environment
+        Runtime: "python3.12"
+        Handler: "lambda_function.handler"
+        MemorySize: "256"
+        Timeout: "60"
+        IAMRoleArn: !GetAtt InventoryDeleteItemRole.Outputs.RoleArn
+        LambdaLogGroup: !Sub "/aws/lambda/${ProjectName}-${LambdaBaseName}-delete-${Environment}-${AWS::Region}"
+        CiSuffix: !Ref CiSuffix
+        CreateSqsQueue: "false"
+        EnvironmentNameValue: !Ref Environment
+        CustomNameValue: !GetAtt InventoryDynamoDBTable.Outputs.TableName
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: InventoryDeleteItemLambda
         - Key: ManagedBy
           Value: RootStack
       TimeoutInMinutes: 10
 
 Outputs:
-  CoffeeShopTableName:
-    Description: "Name of the DynamoDB CoffeeShop table for API Lambda integration"
-    Value: !GetAtt CoffeeShopDynamoDBNestedStack.Outputs.TableName
+  InventoryDynamoDBTableStackId:
+    Description: "ID of the nested stack that creates the DynamoDB table"
+    Value: !Ref InventoryDynamoDBTable
 
-  CoffeeShopTableArn:
-    Description: "ARN of the DynamoDB CoffeeShop table for IAM policy configuration"
-    Value: !GetAtt CoffeeShopDynamoDBNestedStack.Outputs.TableArn
+  InventoryDynamoDBTableName:
+    Description: "Name of the DynamoDB table"
+    Value: !GetAtt InventoryDynamoDBTable.Outputs.TableName
 
-  CoffeeShopStreamArn:
-    Description: "ARN of the DynamoDB Stream for EventBridge Pipes integration"
-    Value: !GetAtt CoffeeShopDynamoDBNestedStack.Outputs.StreamArn
+  InventoryGetItemLogGroupStackId:
+    Description: "ID of the nested stack that creates the InventoryGetItemLogGroup log group"
+    Value: !Ref InventoryGetItemLogGroup
+
+  InventoryGetItemLogGroupName:
+    Description: "Name of the InventoryGetItemLogGroup log group"
+    Value: !GetAtt InventoryGetItemLogGroup.Outputs.LogGroupName
+
+  InventoryGetItemLogGroupArn:
+    Description: "ARN of the InventoryGetItemLogGroup log group"
+    Value: !GetAtt InventoryGetItemLogGroup.Outputs.LogGroupArn
+
+  InventoryGetItemRoleStackId:
+    Description: "ID of the nested stack that creates the InventoryGetItemRole IAM role"
+    Value: !Ref InventoryGetItemRole
+
+  InventoryGetItemRoleArn:
+    Description: "ARN of the InventoryGetItemRole IAM role"
+    Value: !GetAtt InventoryGetItemRole.Outputs.RoleArn
+
+  InventoryGetItemRoleName:
+    Description: "Name of the InventoryGetItemRole IAM role"
+    Value: !GetAtt InventoryGetItemRole.Outputs.RoleName
+
+  InventoryGetItemLambdaStackId:
+    Description: "ID of the nested stack that creates the InventoryGetItemLambda function"
+    Value: !Ref InventoryGetItemLambda
+
+  InventoryGetItemLambdaName:
+    Description: "Name of the InventoryGetItemLambda function"
+    Value: !GetAtt InventoryGetItemLambda.Outputs.FunctionName
+
+  InventoryGetItemLambdaArn:
+    Description: "ARN of the InventoryGetItemLambda function"
+    Value: !GetAtt InventoryGetItemLambda.Outputs.FunctionArn
+
+  InventoryPostItemLogGroupStackId:
+    Description: "ID of the nested stack that creates the InventoryPostItemLogGroup log group"
+    Value: !Ref InventoryPostItemLogGroup
+
+  InventoryPostItemLogGroupName:
+    Description: "Name of the InventoryPostItemLogGroup log group"
+    Value: !GetAtt InventoryPostItemLogGroup.Outputs.LogGroupName
+
+  InventoryPostItemLogGroupArn:
+    Description: "ARN of the InventoryPostItemLogGroup log group"
+    Value: !GetAtt InventoryPostItemLogGroup.Outputs.LogGroupArn
+
+  InventoryPostItemRoleStackId:
+    Description: "ID of the nested stack that creates the InventoryPostItemRole IAM role"
+    Value: !Ref InventoryPostItemRole
+
+  InventoryPostItemRoleArn:
+    Description: "ARN of the InventoryPostItemRole IAM role"
+    Value: !GetAtt InventoryPostItemRole.Outputs.RoleArn
+
+  InventoryPostItemRoleName:
+    Description: "Name of the InventoryPostItemRole IAM role"
+    Value: !GetAtt InventoryPostItemRole.Outputs.RoleName
+
+  InventoryPostItemLambdaStackId:
+    Description: "ID of the nested stack that creates the InventoryPostItemLambda function"
+    Value: !Ref InventoryPostItemLambda
+
+  InventoryPostItemLambdaName:
+    Description: "Name of the InventoryPostItemLambda function"
+    Value: !GetAtt InventoryPostItemLambda.Outputs.FunctionName
+
+  InventoryPostItemLambdaArn:
+    Description: "ARN of the InventoryPostItemLambda function"
+    Value: !GetAtt InventoryPostItemLambda.Outputs.FunctionArn
+
+  InventoryPutItemLogGroupStackId:
+    Description: "ID of the nested stack that creates the InventoryPutItemLogGroup log group"
+    Value: !Ref InventoryPutItemLogGroup
+
+  InventoryPutItemLogGroupName:
+    Description: "Name of the InventoryPutItemLogGroup log group"
+    Value: !GetAtt InventoryPutItemLogGroup.Outputs.LogGroupName
+
+  InventoryPutItemLogGroupArn:
+    Description: "ARN of the InventoryPutItemLogGroup log group"
+    Value: !GetAtt InventoryPutItemLogGroup.Outputs.LogGroupArn
+
+  InventoryPutItemRoleStackId:
+    Description: "ID of the nested stack that creates the InventoryPutItemRole IAM role"
+    Value: !Ref InventoryPutItemRole
+
+  InventoryPutItemRoleArn:
+    Description: "ARN of the InventoryPutItemRole IAM role"
+    Value: !GetAtt InventoryPutItemRole.Outputs.RoleArn
+
+  InventoryPutItemRoleName:
+    Description: "Name of the InventoryPutItemRole IAM role"
+    Value: !GetAtt InventoryPutItemRole.Outputs.RoleName
+
+  InventoryPutItemLambdaStackId:
+    Description: "ID of the nested stack that creates the InventoryPutItemLambda function"
+    Value: !Ref InventoryPutItemLambda
+
+  InventoryPutItemLambdaName:
+    Description: "Name of the InventoryPutItemLambda function"
+    Value: !GetAtt InventoryPutItemLambda.Outputs.FunctionName
+
+  InventoryPutItemLambdaArn:
+    Description: "ARN of the InventoryPutItemLambda function"
+    Value: !GetAtt InventoryPutItemLambda.Outputs.FunctionArn
+
+  InventoryDeleteItemLogGroupStackId:
+    Description: "ID of the nested stack that creates the InventoryDeleteItemLogGroup log group"
+    Value: !Ref InventoryDeleteItemLogGroup
+
+  InventoryDeleteItemLogGroupName:
+    Description: "Name of the InventoryDeleteItemLogGroup log group"
+    Value: !GetAtt InventoryDeleteItemLogGroup.Outputs.LogGroupName
+
+  InventoryDeleteItemLogGroupArn:
+    Description: "ARN of the InventoryDeleteItemLogGroup log group"
+    Value: !GetAtt InventoryDeleteItemLogGroup.Outputs.LogGroupArn
+
+  InventoryDeleteItemRoleStackId:
+    Description: "ID of the nested stack that creates the InventoryDeleteItemRole IAM role"
+    Value: !Ref InventoryDeleteItemRole
+
+  InventoryDeleteItemRoleArn:
+    Description: "ARN of the InventoryDeleteItemRole IAM role"
+    Value: !GetAtt InventoryDeleteItemRole.Outputs.RoleArn
+
+  InventoryDeleteItemRoleName:
+    Description: "Name of the InventoryDeleteItemRole IAM role"
+    Value: !GetAtt InventoryDeleteItemRole.Outputs.RoleName
+
+  InventoryDeleteItemLambdaStackId:
+    Description: "ID of the nested stack that creates the InventoryDeleteItemLambda function"
+    Value: !Ref InventoryDeleteItemLambda
+
+  InventoryDeleteItemLambdaName:
+    Description: "Name of the InventoryDeleteItemLambda function"
+    Value: !GetAtt InventoryDeleteItemLambda.Outputs.FunctionName
+
+  InventoryDeleteItemLambdaArn:
+    Description: "ARN of the InventoryDeleteItemLambda function"
+    Value: !GetAtt InventoryDeleteItemLambda.Outputs.FunctionArn
