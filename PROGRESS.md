@@ -2,8 +2,9 @@
 
 ## Completed ✅
 
-- [x] AWS DynamoDB.
+- [x] Coffee Inventory DynamoDB Table
+- [x] Load DynamoDB Seed Data
 
 ## Pending 🏗️
 
-- [ ] AAPI Gateway.
+- [ ] API Gateway.
