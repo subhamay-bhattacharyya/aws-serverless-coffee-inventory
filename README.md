@@ -42,8 +42,8 @@ flowchart LR
 
         API -->|GET /inventory| Get
         API -->|POST /inventory| Post
-        API -->|PUT /inventory/&#123;coffeeId&#125;| Put
-        API -->|DELETE /inventory/&#123;coffeeId&#125;| Delete
+        API -->|"PUT /inventory/{coffeeId}"| Put
+        API -->|"DELETE /inventory/{coffeeId}"| Delete
 
         Get --> DynamoDB
         Post --> DynamoDB
