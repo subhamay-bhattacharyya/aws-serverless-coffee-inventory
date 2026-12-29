@@ -1,14 +1,22 @@
 """
-AWS Lambda handler.
+AWS Lambda handler: DELETE /inventory/{coffeeId}. Deletes an existing inventory item.
 
-Entry point: lambda.handler
-Runtime:     Python 3.x (standard library only, no third-party dependencies)
+Entry point: index.handler
+Runtime:     Python 3.12. Uses the shared Lambda layer for structured_logging and
+             common.dynamodb.
+
+coffeeId is taken from the path.
 """
 
 import json
-import boto3
+from decimal import Decimal
+from typing import Any
+
 from structured_logging import get_env_var_or_raise, inject_lambda_context, logger
-from util import get_item
+from common.dynamodb import delete_item, get_item
+
+# Partition key of the inventory table. Change this if the key name changes.
+KEY_ATTRIBUTE = "coffeeId"
 
 
 def _get_table_name() -> str:
@@ -23,8 +31,12 @@ def _get_table_name() -> str:
 # Read at module load so a misconfigured environment fails on cold start.
 DYNAMODB_TABLE_NAME = _get_table_name()
 
-# Initialized at module load so the client is reused across warm invocations.
-dynamodb_client = boto3.client("dynamodb")
+
+def _json_default(value: Any) -> Any:
+    """Convert DynamoDB numbers (Decimal) to int or float so json.dumps can encode them."""
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def _response(status_code: int, body: dict) -> dict:
@@ -34,42 +46,41 @@ def _response(status_code: int, body: dict) -> dict:
         "headers": {
             "Content-Type": "application/json",
             "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "OPTIONS,GET",
+            "Access-Control-Allow-Methods": "OPTIONS,GET,POST,PUT,DELETE",
             "Access-Control-Allow-Headers": "Content-Type",
         },
-        "body": json.dumps(body),
+        "body": json.dumps(body, default=_json_default),
     }
 
 
 @inject_lambda_context
-def handler(event, context):
+def handler(event, _context):
     """
     Lambda entry point.
 
     Args:
-        event:   Invocation payload (dict for JSON events, or service-specific shape).
-        context: Runtime context object (request id, remaining time, etc.).
+        event:   API Gateway HTTP API payload. coffeeId comes from the path.
+        _context: Runtime context object (request id, remaining time, etc.).
 
     Returns:
-        A dict. Shape depends on the trigger; this returns a generic result.
+        An API Gateway proxy response. 200 once deleted, 404 if the item does not exist.
     """
     logger.info("Received event", extra={"event": event})
 
     try:
+        coffee_id = (event.get("pathParameters") or {}).get(KEY_ATTRIBUTE, "")
+        if not coffee_id:
+            raise ValueError(f"{KEY_ATTRIBUTE} is required in the path")
 
-        term = event.get("queryStringParameters", {}).get("term", "")
+        if get_item(DYNAMODB_TABLE_NAME, {KEY_ATTRIBUTE: coffee_id}) is None:
+            return _response(
+                404, {"error": f"No item found for {KEY_ATTRIBUTE}: {coffee_id}"}
+            )
 
-        if not term:
-            raise ValueError("term is required in the event payload")
+        delete_item(DYNAMODB_TABLE_NAME, {KEY_ATTRIBUTE: coffee_id})
 
-        item = get_item(dynamodb_client, DYNAMODB_TABLE_NAME, term)
-        if item is None:
-            return _response(404, {"error": f"No definition found for term: {term}"})
-
-        logger.info("Fetched definition", extra={"term": term, "definition": item})
-        return _response(
-            200, {"term": item.get("term"), "definition": item.get("definition")}
-        )
+        logger.info("Deleted item", extra={KEY_ATTRIBUTE: coffee_id})
+        return _response(200, {KEY_ATTRIBUTE: coffee_id, "deleted": True})
 
     except ValueError as exc:
         # Expected, client-side problem (bad input).

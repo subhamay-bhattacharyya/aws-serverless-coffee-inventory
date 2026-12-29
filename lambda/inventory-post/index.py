@@ -1,14 +1,25 @@
 """
-AWS Lambda handler.
+AWS Lambda handler: POST /inventory. Creates a new inventory item.
 
-Entry point: lambda.handler
-Runtime:     Python 3.x (standard library only, no third-party dependencies)
+Entry point: index.handler
+Runtime:     Python 3.12. Uses the shared Lambda layer for structured_logging and
+             common.core / common.dynamodb.
+
+The request body is a JSON object holding the item's attributes. It must include
+coffeeId. The item is written only if no item with that coffeeId exists yet.
 """
 
+import base64
 import json
-import boto3
+from decimal import Decimal
+from typing import Any
+
+from botocore.exceptions import ClientError
 from structured_logging import get_env_var_or_raise, inject_lambda_context, logger
-from util import get_item
+from common.core.clients import get_dynamodb_resource
+
+# Partition key of the inventory table. Change this if the key name changes.
+KEY_ATTRIBUTE = "coffeeId"
 
 
 def _get_table_name() -> str:
@@ -23,8 +34,12 @@ def _get_table_name() -> str:
 # Read at module load so a misconfigured environment fails on cold start.
 DYNAMODB_TABLE_NAME = _get_table_name()
 
-# Initialized at module load so the client is reused across warm invocations.
-dynamodb_client = boto3.client("dynamodb")
+
+def _json_default(value: Any) -> Any:
+    """Convert DynamoDB numbers (Decimal) to int or float so json.dumps can encode them."""
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def _response(status_code: int, body: dict) -> dict:
@@ -34,42 +49,67 @@ def _response(status_code: int, body: dict) -> dict:
         "headers": {
             "Content-Type": "application/json",
             "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "OPTIONS,GET",
+            "Access-Control-Allow-Methods": "OPTIONS,GET,POST,PUT,DELETE",
             "Access-Control-Allow-Headers": "Content-Type",
         },
-        "body": json.dumps(body),
+        "body": json.dumps(body, default=_json_default),
     }
 
 
+def _parse_body(event: dict) -> dict:
+    """Return the request body as a dict. Numbers are parsed as Decimal for DynamoDB."""
+    body = event.get("body")
+    if not body:
+        raise ValueError("request body is required")
+    if event.get("isBase64Encoded"):
+        body = base64.b64decode(body).decode("utf-8")
+    try:
+        data = json.loads(body, parse_float=Decimal)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"request body is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("request body must be a JSON object")
+    return data
+
+
 @inject_lambda_context
-def handler(event, context):
+def handler(event, _context):
     """
     Lambda entry point.
 
     Args:
-        event:   Invocation payload (dict for JSON events, or service-specific shape).
-        context: Runtime context object (request id, remaining time, etc.).
+        event:   API Gateway HTTP API payload. Expects a JSON object body with coffeeId.
+        _context: Runtime context object (request id, remaining time, etc.).
 
     Returns:
-        A dict. Shape depends on the trigger; this returns a generic result.
+        An API Gateway proxy response. 201 with the created item, 409 if it already exists.
     """
     logger.info("Received event", extra={"event": event})
 
     try:
+        item = _parse_body(event)
+        coffee_id = item.get(KEY_ATTRIBUTE)
+        if not coffee_id:
+            raise ValueError(f"{KEY_ATTRIBUTE} is required in the request body")
 
-        term = event.get("queryStringParameters", {}).get("term", "")
+        try:
+            get_dynamodb_resource().Table(DYNAMODB_TABLE_NAME).put_item(
+                Item=item,
+                ConditionExpression="attribute_not_exists(#key)",
+                ExpressionAttributeNames={"#key": KEY_ATTRIBUTE},
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return _response(
+                    409,
+                    {
+                        "error": f"An item with {KEY_ATTRIBUTE} {coffee_id} already exists"
+                    },
+                )
+            raise
 
-        if not term:
-            raise ValueError("term is required in the event payload")
-
-        item = get_item(dynamodb_client, DYNAMODB_TABLE_NAME, term)
-        if item is None:
-            return _response(404, {"error": f"No definition found for term: {term}"})
-
-        logger.info("Fetched definition", extra={"term": term, "definition": item})
-        return _response(
-            200, {"term": item.get("term"), "definition": item.get("definition")}
-        )
+        logger.info("Created item", extra={KEY_ATTRIBUTE: coffee_id})
+        return _response(201, item)
 
     except ValueError as exc:
         # Expected, client-side problem (bad input).

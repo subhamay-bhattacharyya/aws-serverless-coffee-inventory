@@ -27,6 +27,7 @@ Metadata:
         Parameters:
           - LambdaBaseName
           - LambdaRoleBaseName
+          - Boto3CommonLayerArn
       - Label:
           default: "DynamoDB Table Configuration"
         Parameters:
@@ -53,6 +54,8 @@ Metadata:
         default: "Lambda Base Name"
       LambdaRoleBaseName:
         default: "Lambda Execution Role Base Name"
+      Boto3CommonLayerArn:
+        default: "boto3 common library layer ARN (SSM)"
       TableBaseName:
         default: "Table Base Name"
       BillingMode:
@@ -157,6 +160,11 @@ Parameters:
     AllowedPattern: "^(alias/[a-zA-Z0-9_-]+|arn:aws:kms:[a-z0-9-]+:[0-9]+:key/[a-zA-Z0-9_-]+|[a-zA-Z0-9_-]+)?$"
     ConstraintDescription: "KMS Key can be a key name, alias (alias/my-key), or ARN, or leave empty for AWS managed encryption"
     Description: "Optional KMS Key for DynamoDB table encryption. Leave empty for AWS managed encryption."
+
+  Boto3CommonLayerArn:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: "/shared/boto3_common_library"
+    Description: "SSM Parameter Store name holding the ARN of the shared boto3 common Lambda layer, attached to all inventory Lambda functions"
 
 Conditions:
   HasCiSuffix: !Not [!Equals [!Ref CiSuffix, ""]]
@@ -293,6 +301,7 @@ Resources:
         ProjectName: !Ref ProjectName
         LambdaFunctionBaseName: !Sub "${LambdaBaseName}-get"
         LambdaFunctionDescription: "Handles GET requests for inventory items"
+        LambdaLayerArns: !Ref Boto3CommonLayerArn
         Environment: !Ref Environment
         Runtime: "python3.12"
         Handler: "index.handler"
@@ -303,7 +312,10 @@ Resources:
         CiSuffix: !Ref CiSuffix
         CreateSqsQueue: "false"
         EnvironmentNameValue: !Ref Environment
-        CustomNameValue: !GetAtt InventoryDynamoDBTable.Outputs.TableName
+        CustomNameValue: !Sub |
+          {
+            "DYNAMODB_TABLE_NAME": "${InventoryDynamoDBTable.Outputs.TableName}"
+          }
       Tags:
         - Key: Environment
           Value: !Ref Environment
@@ -409,6 +421,7 @@ Resources:
         ProjectName: !Ref ProjectName
         LambdaFunctionBaseName: !Sub "${LambdaBaseName}-post"
         LambdaFunctionDescription: "Handles POST requests to create inventory items"
+        LambdaLayerArns: !Ref Boto3CommonLayerArn
         Environment: !Ref Environment
         Runtime: "python3.12"
         Handler: "index.handler"
@@ -419,7 +432,10 @@ Resources:
         CiSuffix: !Ref CiSuffix
         CreateSqsQueue: "false"
         EnvironmentNameValue: !Ref Environment
-        CustomNameValue: !GetAtt InventoryDynamoDBTable.Outputs.TableName
+        CustomNameValue: !Sub |
+          {
+            "DYNAMODB_TABLE_NAME": "${InventoryDynamoDBTable.Outputs.TableName}"
+          }
       Tags:
         - Key: Environment
           Value: !Ref Environment
@@ -525,6 +541,7 @@ Resources:
         ProjectName: !Ref ProjectName
         LambdaFunctionBaseName: !Sub "${LambdaBaseName}-put"
         LambdaFunctionDescription: "Handles PUT requests to update inventory items"
+        LambdaLayerArns: !Ref Boto3CommonLayerArn
         Environment: !Ref Environment
         Runtime: "python3.12"
         Handler: "index.handler"
@@ -535,7 +552,10 @@ Resources:
         CiSuffix: !Ref CiSuffix
         CreateSqsQueue: "false"
         EnvironmentNameValue: !Ref Environment
-        CustomNameValue: !GetAtt InventoryDynamoDBTable.Outputs.TableName
+        CustomNameValue: !Sub |
+          {
+            "DYNAMODB_TABLE_NAME": "${InventoryDynamoDBTable.Outputs.TableName}"
+          }
       Tags:
         - Key: Environment
           Value: !Ref Environment
@@ -641,6 +661,7 @@ Resources:
         ProjectName: !Ref ProjectName
         LambdaFunctionBaseName: !Sub "${LambdaBaseName}-delete"
         LambdaFunctionDescription: "Handles DELETE requests for inventory items"
+        LambdaLayerArns: !Ref Boto3CommonLayerArn
         Environment: !Ref Environment
         Runtime: "python3.12"
         Handler: "index.handler"
@@ -651,7 +672,10 @@ Resources:
         CiSuffix: !Ref CiSuffix
         CreateSqsQueue: "false"
         EnvironmentNameValue: !Ref Environment
-        CustomNameValue: !GetAtt InventoryDynamoDBTable.Outputs.TableName
+        CustomNameValue: !Sub |
+          {
+            "DYNAMODB_TABLE_NAME": "${InventoryDynamoDBTable.Outputs.TableName}"
+          }
       Tags:
         - Key: Environment
           Value: !Ref Environment
