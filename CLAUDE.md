@@ -4,263 +4,180 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This is a **CloudFormation template repository** that provides reusable nested stack templates for deploying S3 buckets with security best practices. Templates follow the nested stack pattern and are designed to be referenced by parent CloudFormation stacks.
+This repository deploys the **Serverless Coffee Inventory** application: a React frontend on AWS Amplify, an API Gateway HTTP API on a custom domain, four Python Lambda functions (GET, POST, PUT, DELETE), and a DynamoDB table keyed by `coffeeId`. All infrastructure is defined in one root CloudFormation template that references nested stack templates by S3 URL.
 
 **Key characteristics:**
 
-- Nested CloudFormation templates (referenced via `TemplateURL`)
-- Parameterized bucket naming with account ID, environment, and region
-- S3 security defaults: versioning enabled, public access blocked
-- Optional S3 bucket policy enforcement (encryption, secure transport)
-- Automated semantic versioning and releases
+- Root stack `cloudformation/template.yaml` with nested stacks loaded from `NestedStacksS3BucketName`
+- Lambda code in `lambda/<name>/index.py`, using a shared boto3 layer for logging and DynamoDB helpers
+- React app in `front-end/` (Create React App, `react-scripts`)
+- HTTP API stage `v1`, mapped to a custom domain with an ACM certificate and a Route 53 alias record
 - AWS OIDC authentication for CI/CD deployments
 
 ## Project Structure
 
 ```text
-templates/
-├── s3-bucket.yaml                # Nested template: S3 bucket creation
-└── s3-bucket-policy.yaml         # Nested template: S3 bucket policy
+cloudformation/
+├── template.yaml                    # Root stack: all resources, parameters and outputs
+├── parameters.json                  # Parameter values for the devl environment
+└── stack-config.json                # Stack name, template and parameter file
 
-parameters/
-├── dev.json                       # Parameters for development environment
-├── staging.json                   # Parameters for staging environment
-├── prod.json                      # Parameters for production environment
-├── policy-dev.json                # Bucket policy parameters (development)
-├── policy-staging.json            # Bucket policy parameters (staging)
-└── policy-prod.json               # Bucket policy parameters (production)
+lambda/
+├── inventory-get/index.py           # GET /inventory
+├── inventory-post/index.py          # POST /inventory
+├── inventory-put/index.py           # PUT /inventory/{coffeeId}
+└── inventory-delete/index.py        # DELETE /inventory/{coffeeId}
+
+front-end/
+├── src/config.js                    # API_URL: custom-domain base URL
+├── src/App.jsx, src/main.jsx        # React entry point
+└── package.json                     # react-scripts, axios
+
+seed-data/
+├── coffee-inventory.csv             # Sample data
+└── csv-to-dynamodb-json.py          # CSV loader (BatchWriteItem)
 
 .github/workflows/
-├── ci.yaml                        # Validates, deploys, and cleans up templates
-├── release.yaml                   # Semantic release on push to main
-└── create-branch.yaml             # Auto-create feature branches from issues
-
-scripts/plugins/
-├── release.config.js              # Semantic-release configuration
-└── (other release plugins)        # Custom commit analysis, notes generation
-
-.claude/
-├── settings.json                  # Claude Code workspace settings
-└── settings.local.json            # Local overrides
-
-.devcontainer/
-└── devcontainer.json              # Dev container setup (Node.js 20)
-
-package.json                       # Dependencies: semantic-release, commitizen
-README.md                          # Template documentation and usage examples
+├── ci.yaml                          # Template validation and deployment
+├── deploy.yaml                      # Root stack deployment
+├── deploy-lambda.yaml               # Lambda deployment
+├── deploy-frontend-app.yaml         # Frontend build and Amplify deployment (manual)
+└── dynamodb-load.yaml               # Seed data load
 ```
 
 ## Development Commands
 
-### Install dependencies
+### Validate the root template
 
 ```bash
+cfn-lint cloudformation/template.yaml
+aws cloudformation validate-template --template-body file://cloudformation/template.yaml --region us-east-1
+```
+
+`cfn-lint` runs without AWS credentials. `validate-template` needs a valid SSO session.
+
+### Check the Lambda handlers compile
+
+```bash
+python3 -m py_compile lambda/inventory-*/index.py
+find lambda -name __pycache__ -exec rm -rf {} +
+```
+
+The handlers import `structured_logging`, `common.dynamodb` and `common.core` from the layer, so they can't run locally without it.
+
+### Frontend
+
+```bash
+cd front-end
 npm ci
+npm start      # dev server
+npm run build  # production build into build/
 ```
-
-### Trigger semantic release (usually automatic on main)
-
-```bash
-npm run release
-```
-
-### Commit with conventional commit format
-
-```bash
-npx cz commit
-```
-
-Select `feat`, `fix`, or `chore` type. Only `feat` and `fix` trigger releases.
 
 ## Key Architecture Concepts
 
-### Nested Stack Pattern
+### Nested stacks
 
-This repo provides **nested stack templates** — templates that are referenced from parent/root CloudFormation stacks via `TemplateURL`. The templates are self-contained and export outputs for cross-stack references.
+The root template creates resources through `AWS::CloudFormation::Stack` resources. Each one sets `TemplateURL` to `https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/<key>/template.yaml`. Nested templates live in separate repositories under `subhamay-bhattacharyya-cfn`. Outputs are read with `!GetAtt <Stack>.Outputs.<Key>`.
 
-- **Parent stack** calls: `AWS::CloudFormation::Stack` with `TemplateURL` pointing to S3
-- **Nested templates** output values via `Outputs` section with `Export`
-- Parent retrieves outputs via `!GetAtt NestedStack.Outputs.OutputKey`
+Nested stack keys used by the root template:
 
-### Bucket Naming Convention
+- `cfn-nested-aws-dynamodb-table`
+- `cfn-nested-aws-cloudwatch-log-group`
+- `cfn-nested-aws-iam-roles-policies`
+- `cfn-nested-aws-lambda-function`
+- `cfn-nested-aws-api-gateway-http-api`
+- `cfn-nested-aws-api-gateway-http-api-integration`
+- `cfn-nested-aws-api-gateway-http-api-stage`
+- `cfn-nested-aws-api-gateway-http-api-custom-domain`
+- `cfn-aws-nested-acm-dns`
+- `cfn-nested-aws-amplify-frontend-deploy`
 
-Bucket names follow a deterministic pattern driven by parameters:
+Changes to a nested template only take effect after the new version is uploaded to the same S3 key. Changing a template in its repository is not enough.
 
-```bash
-{ProjectName}-{BucketBaseName}-{AccountId}-{Environment}-{Region}[-{CiSuffix}]
-```
+### Stack ordering
 
-Example: `myproject-cfn-bucket-123456789012-devl-us-east-1`
+- `InventoryCertificate` creates the ACM certificate. It is created with `CreateDnsRecord: "false"`, so only the certificate and its validation records are written.
+- `InventoryCustomDomain` depends on `InventoryHttpApiStage` (so the `v1` stage exists), and it takes the certificate ARN from `InventoryCertificate`. It creates the alias A record.
+- The integration stacks pass `StageName: !Ref StageName`, because their `HelloUrl` outputs are built from that value.
 
-This ensures:
+### Stage and custom domain
 
-- Uniqueness across AWS accounts and regions
-- Environment isolation
-- Consistent naming for infrastructure automation
+The HTTP API stage is `v1`, set by the `StageName` parameter. The custom domain maps to that stage with no path key, so the stage is **not** part of the path on the custom domain:
 
-### Parameter-Driven Configuration
+- Custom domain: `https://<SubDomainName>.<Environment>.<BaseDomainName><route>`, for example `/inventory`
+- Default endpoint: `https://<api-id>.execute-api.<region>.amazonaws.com/v1<route>`
 
-Both templates accept parameters to support:
+`InventoryCustomDomain` and the certificate both build the domain name from `CustomDomainSubDomainName`, `Environment` and `CustomDomainBaseDomainName`. Changing the domain pattern means changing it in both the root template and the nested custom-domain template.
 
-- **Standalone mode**: Direct bucket name provided
-- **Integrated mode**: Bucket name constructed from project/environment parameters
+### Parameter conventions
 
-The `s3-bucket-policy.yaml` template checks if `BucketName` is provided; if not, it constructs the name using the same parameters as the bucket template.
+- Defaults in `template.yaml` describe the current environment. `parameters.json` holds the values used for deployment.
+- Parameters are grouped in the `AWS::CloudFormation::Interface` metadata. Add new parameters to a group.
+- `Boto3CommonLayerArn` is an `AWS::SSM::Parameter::Value<String>`. The SSM name is `/shared/boto3_common_library`, and CloudFormation resolves it at deploy time.
 
-## Key Files to Understand
+### Logical IDs and physical names
 
-### `templates/s3-bucket.yaml`
+Logical IDs don't include the environment, because each environment is deployed as its own root stack. The environment appears only in physical names: the domain, stack tags and Amplify app name.
 
-**Purpose:** Creates an S3 bucket with security defaults
+## Lambda Conventions
 
-**Key inputs:**
+Every handler follows the same pattern:
 
-- `ProjectName` (required): Project prefix
-- `BucketBaseName` (default: `cfn-bucket`): Base name component
-- `environment`: Environment label (devl, stag, prod)
-- `CiSuffix`: Optional suffix for CI/CD unique deployments
+- `KEY_ATTRIBUTE = "coffeeId"` is the only place the partition key name is set.
+- `DYNAMODB_TABLE_NAME` comes from the JSON in the `CUSTOM` environment variable, read at module load.
+- Handlers use `@inject_lambda_context` from `structured_logging`. Keep the second argument named `_context` unless the handler uses it; this avoids pylint's unused-argument warning.
+- Responses use `_response(status, body)`, which sets CORS headers and serialises DynamoDB `Decimal` values with `_json_default`.
+- Request bodies are parsed with `json.loads(..., parse_float=Decimal)`, because the DynamoDB resource rejects floats.
+- The layer's `common.dynamodb.get_item(table, key)` takes plain Python values for the key, not typed `{"S": ...}` values.
+- `ValueError` returns 400, and any other exception is logged and returns 500.
 
-**Key outputs:**
+### Current state of the handlers
 
-- `S3BucketName`: Bucket name (exported for parent stack)
-- `S3BucketArn`: Bucket ARN
+- **GET** returns the attributes marked `True` in `ATTRIBUTES_TO_FETCH`.
+- **POST**, **PUT** and **DELETE** use the same GET-style read logic and only differ in their write calls, as described in the README. Check each handler before relying on it.
 
-**Features:**
+## Frontend Conventions
 
-- Versioning enabled by default
-- Public access blocking enabled (all 4 options)
-- Conditional naming: different bucket name with/without CI suffix
+- `front-end/src/config.js` exports `API_URL`, the custom-domain base URL with no stage. Build routes by appending them, for example `${API_URL}/inventory`.
+- The app uses `react-scripts`. Don't add Vite config files, since the build doesn't use them.
 
-### `templates/s3-bucket-policy.yaml`
+## Things That Commonly Go Wrong
 
-**Purpose:** Applies an optional S3 bucket policy for encryption and transport security
+- **Route 53 `403` during certificate creation:** the hosted zone is in another account, or the deploying role can't write to it. Check `CustomDomainHostedZoneId` first.
+- **Custom-domain mapping fails:** the `StageName` used by the custom-domain stack doesn't match a stage on the API. The custom-domain stack must receive `StageName: !Ref StageName`.
+- **`404` on the custom domain with `/v1` in the path:** the stage is not part of the custom-domain path. Use `/inventory`.
+- **Lambda `No module named 'util'` or `structured_logging`:** the layer doesn't contain the package. The layer's packages must be named with underscores, under `python/`.
+- **Layer DynamoDB calls fail with a key error:** the key must be `coffeeId`, the table's partition key. The old `util` package used `"term"`.
+- **Parameter store name mismatch:** the layer repository README publishes `/shared/boto3_common_py312`, but the root template reads `/shared/boto3_common_library`. Confirm which name the layer actually writes.
 
-**Key inputs:** Same as bucket template, plus `BucketName` (standalone mode)
+## Deployment
 
-**Behavior:**
+1. Upload the nested templates to `NestedStacksS3BucketName` under the keys listed above.
+2. Publish the boto3 common layer and store its ARN in SSM at `/shared/boto3_common_library`.
+3. Deploy the root stack with `cloudformation/parameters.json`. Use `--capabilities CAPABILITY_NAMED_IAM`.
+4. Check the outputs, then deploy the frontend with `deploy-frontend-app.yaml`.
 
-- If `BucketName` provided (non-empty), use it directly
-- Otherwise, construct name from ProjectName/BucketBaseName/environment/CiSuffix
-- Enforces S3 encryption on PutObject
-- Enforces HTTPS-only transport
+## AWS Credentials
 
-### `.github/workflows/ci.yaml`
+- Use an SSO profile for local AWS commands. The default profile may have expired credentials.
+- GitHub environment variables for CI: `AWS_REGION`, `AWS_ACCOUNT_ID`, `OIDC_ROLE_NAME`, `CFN_TEMPLATES_S3_BUCKET`.
+- The CI workflows use OIDC through `aws-actions/configure-aws-credentials`. The GitHub OIDC provider must trust the role.
 
-**Triggered on:**
+## Conventional Commits
 
-- Manual workflow_dispatch (anytime)
-- Pull requests (any branch)
-- Pushes to `feature/**` and `bug/**` branches
+Use conventional commit messages:
 
-**Path filter:** Only runs if changes to `templates/`, `parameters/`, or `.github/workflows/ci.yaml`
+- `feat: add support for X`
+- `fix: correct behavior of Y`
+- `chore: update dependencies`
+- `docs: clarify README`
 
-**Phases:**
-
-1. **Validation:** `aws cloudformation validate-template` on both templates
-2. **Deployment:** Creates CloudFormation stacks in CI environment
-3. **Cleanup:** Destroys stacks (policy stack first, then bucket) for ephemeral testing
-
-**Environment setup:**
-
-- Reads config from GitHub environment variables: `AWS_REGION`, `AWS_ACCOUNT_ID`, `OIDC_ROLE_NAME`, `CFN_TEMPLATES_S3_BUCKET`
-- Uses AWS OIDC for keyless authentication via `aws-actions/configure-aws-credentials`
-- Requires GitHub environment `ci` with OIDC trust configured
-
-### `.github/workflows/release.yaml`
-
-**Triggered:** On push to main
-
-**Process:**
-
-1. Analyze commits (conventional format: `feat:`, `fix:`, `BREAKING CHANGE:`)
-2. Generate release notes
-3. Update CHANGELOG.md
-4. Create GitHub release and tag
-5. Commit version bump
-
-**Release rules:**
-
-- `feat:` → MINOR bump (0.1.0 → 0.2.0)
-- `fix:` → PATCH bump (0.1.0 → 0.1.1)
-- `BREAKING CHANGE:` → MAJOR bump (0.1.0 → 1.0.0)
-- Other commits → no release
-
-## Testing & Validation
-
-**Manual template validation:**
-
-```bash
-aws cloudformation validate-template --template-body file://templates/s3-bucket.yaml
-aws cloudformation validate-template --template-body file://templates/s3-bucket-policy.yaml
-```
-
-**Manual stack deployment:**
-
-```bash
-# Deploy bucket to dev environment
-aws cloudformation deploy \
-  --template-file templates/s3-bucket.yaml \
-  --stack-name my-stack-dev \
-  --parameter-overrides file://parameters/dev.json \
-  --region us-east-1
-
-# Deploy policy after bucket is created
-aws cloudformation deploy \
-  --template-file templates/s3-bucket-policy.yaml \
-  --stack-name my-policy-dev \
-  --parameter-overrides file://parameters/policy-dev.json \
-  --region us-east-1
-```
-
-The CI workflow (ci.yaml) runs this full cycle automatically on PR, then cleans up.
-
-## AWS Credentials & Environment Variables
-
-**GitHub environment variables required in `ci` environment:**
-
-- `AWS_REGION`: CloudFormation deployment region
-- `AWS_ACCOUNT_ID`: AWS account to deploy into
-- `OIDC_ROLE_NAME`: IAM role name for OIDC trust (uses `arn:aws:iam::{ACCOUNT_ID}:role/{ROLE_NAME}`)
-- `CFN_TEMPLATES_S3_BUCKET`: S3 bucket where templates are stored
-
-**OIDC setup:** The CI workflow uses AWS OIDC for keyless auth. The GitHub OIDC provider must trust the specified role.
-
-## Conventional Commits & Release Flow
-
-This repo enforces conventional commits to drive semantic versioning:
-
-```bash
-npx cz commit
-```
-
-Commit types:
-
-- `feat: add support for X` → triggers MINOR release
-- `fix: correct behavior of Y` → triggers PATCH release
-- `chore: update deps` → no release
-- `docs: clarify README` → no release
-
-Only commits to `main` trigger releases. Feature branches use this format but releases happen on merge to main.
-
-## When Modifying Templates
-
-1. **Edit the template YAML** in `templates/`
-2. **Update parameter files** in `parameters/` if new parameters added
-3. **Test locally** with `aws cloudformation validate-template`
-4. **Create a PR** with conventional commit message (e.g., `feat: add encryption key parameter`)
-5. **CI validates and deploys** to dev environment automatically
-6. **Merge to main** → release workflow creates version tag and GitHub release
+Feature branches follow `{type}/CFN-{issue-number}-{slug}`, for example `feature/CFN-42-add-encryption`.
 
 ## Dev Container
-
-Pre-configured with:
 
 - Node.js 20
 - GitHub Copilot extension
 
 Use via VS Code: `code --remote-container-url <repo-url>`
-
-## Current Branch
-
-Main branch is the release branch. Feature work branches from here and merges back via PR. Branch naming follows: `{type}/CFN-{issue-number}-{slug}` (e.g., `feature/CFN-42-add-encryption`).
-
