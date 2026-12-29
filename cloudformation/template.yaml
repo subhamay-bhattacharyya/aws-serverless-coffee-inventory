@@ -764,7 +764,7 @@ Resources:
         Environment: !Ref Environment
         CiSuffix: ""
         HostedZoneId: !Ref CustomDomainHostedZoneId
-        DomainName: !Sub "${CustomDomainSubDomainName}.${CustomDomainBaseDomainName}"
+        DomainName: !Sub "${CustomDomainSubDomainName}.${Environment}.${CustomDomainBaseDomainName}"
         ValidationMethod: "DNS"
         CreateDnsRecord: "false"
       Tags:
@@ -831,7 +831,7 @@ Resources:
       Parameters:
         ProjectName: !Ref ProjectName
         Environment: !Ref Environment
-        StageName: !Ref Environment
+        StageName: !Ref StageName
         RouteKey: "GET /inventory"
         LambdaFunctionArn: !GetAtt InventoryGetItemLambda.Outputs.FunctionArn
         HttpApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
@@ -864,7 +864,7 @@ Resources:
       Parameters:
         ProjectName: !Ref ProjectName
         Environment: !Ref Environment
-        StageName: !Ref Environment
+        StageName: !Ref StageName
         RouteKey: "POST /inventory"
         LambdaFunctionArn: !GetAtt InventoryPostItemLambda.Outputs.FunctionArn
         HttpApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
@@ -897,7 +897,7 @@ Resources:
       Parameters:
         ProjectName: !Ref ProjectName
         Environment: !Ref Environment
-        StageName: !Ref Environment
+        StageName: !Ref StageName
         RouteKey: "PUT /inventory/{coffeeId}"
         LambdaFunctionArn: !GetAtt InventoryPutItemLambda.Outputs.FunctionArn
         HttpApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
@@ -930,7 +930,7 @@ Resources:
       Parameters:
         ProjectName: !Ref ProjectName
         Environment: !Ref Environment
-        StageName: !Ref Environment
+        StageName: !Ref StageName
         RouteKey: "DELETE /inventory/{coffeeId}"
         LambdaFunctionArn: !GetAtt InventoryDeleteItemLambda.Outputs.FunctionArn
         HttpApiId: !GetAtt InventoryHttpApi.Outputs.HttpApiId
@@ -1144,21 +1144,21 @@ Outputs:
     Value: !GetAtt InventoryHttpApi.Outputs.HttpApiEndpoint
 
   InventoryApiInvokeUrl:
-    Description: "Invoke URL of the inventory API on the custom domain. The domain maps to the HTTP API stage, so routes are used without a stage prefix, for example /inventory"
-    Value: !GetAtt InventoryCustomDomain.Outputs.CustomDomainUrl
+    Description: "Invoke URL of the inventory API on the custom domain, with the stage appended (for example, https://<domain>/v1)"
+    Value: !Sub "${InventoryCustomDomain.Outputs.CustomDomainUrl}/${StageName}"
 
-#   InventoryGetItemUrl:
-#     Description: "Invoke URL for GET /inventory"
-#     Value: !GetAtt InventoryGetItemIntegration.Outputs.HelloUrl
+  InventoryGetItemUrl:
+    Description: "Invoke URL for GET /inventory"
+    Value: !GetAtt InventoryGetItemIntegration.Outputs.HelloUrl
 
-#   InventoryPostItemUrl:
-#     Description: "Invoke URL for POST /inventory"
-#     Value: !GetAtt InventoryPostItemIntegration.Outputs.HelloUrl
+  InventoryPostItemUrl:
+    Description: "Invoke URL for POST /inventory"
+    Value: !GetAtt InventoryPostItemIntegration.Outputs.HelloUrl
 
-#   InventoryPutItemUrl:
-#     Description: "Invoke URL for PUT /inventory/{coffeeId}"
-#     Value: !GetAtt InventoryPutItemIntegration.Outputs.HelloUrl
+  InventoryPutItemUrl:
+    Description: "Invoke URL for PUT /inventory/{coffeeId}"
+    Value: !GetAtt InventoryPutItemIntegration.Outputs.HelloUrl
 
-#   InventoryDeleteItemUrl:
-#     Description: "Invoke URL for DELETE /inventory/{coffeeId}"
-#     Value: !GetAtt InventoryDeleteItemIntegration.Outputs.HelloUrl
+  InventoryDeleteItemUrl:
+    Description: "Invoke URL for DELETE /inventory/{coffeeId}"
+    Value: !GetAtt InventoryDeleteItemIntegration.Outputs.HelloUrl
