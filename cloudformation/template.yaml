@@ -43,6 +43,12 @@ Metadata:
           - CustomDomainHostedZoneId
           - StageName
       - Label:
+          default: "Amplify Frontend Configuration"
+        Parameters:
+          - AmplifyAppName
+          - AmplifyBranchName
+          - AmplifySubDomainName
+      - Label:
           default: "Advanced Configuration"
         Parameters:
           - CiSuffix
@@ -192,6 +198,21 @@ Parameters:
     Type: String
     Default: "v1"
     Description: "Stage name of the HTTP API. The HTTP API stage is created with this name and the custom domain maps to it"
+
+  AmplifyAppName:
+    Type: String
+    Default: "coffee-inventory-frontend"
+    Description: "Name of the Amplify app that hosts the frontend"
+
+  AmplifyBranchName:
+    Type: String
+    Default: "main"
+    Description: "Amplify branch that zip deployments are published to"
+
+  AmplifySubDomainName:
+    Type: String
+    Default: "coffee-inventory"
+    Description: "Subdomain prefix for the Amplify app, under the base domain (for example, coffee-inventory.<base domain>)"
 
 
 Conditions:
@@ -815,6 +836,38 @@ Resources:
           Value: RootStack
       TimeoutInMinutes: 10
 
+  AmplifyFrontend:
+    Type: AWS::CloudFormation::Stack
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: "Invokes the nested Amplify CloudFormation template to create the Amplify app and branch that host the frontend build. Deployments are uploaded as a .zip, so the app has no Git repository."
+        must:
+          - "Nested template must be accessible at the specified S3 location"
+          - "IAM principal must have s3:GetObject permission on the template S3 bucket"
+          - "CloudFormation service must have permission to create Amplify apps, branches, and domain associations"
+    Properties:
+      TemplateURL: !Sub "https://${NestedStacksS3BucketName}.s3.us-east-1.amazonaws.com/cfn-nested-aws-amplify-frontend-deploy/template.yaml"
+      Parameters:
+        ProjectName: !Ref ProjectName
+        Environment: !Ref Environment
+        AmplifyAppName: !Ref AmplifyAppName
+        BranchName: !Ref AmplifyBranchName
+        DomainName: !Ref CustomDomainBaseDomainName
+        SubDomainPrefix: !Ref AmplifySubDomainName
+        EnableBasicAuth: "false"
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Component
+          Value: AmplifyFrontend
+        - Key: ManagedBy
+          Value: RootStack
+      TimeoutInMinutes: 10
+
   InventoryGetItemIntegration:
     Type: AWS::CloudFormation::Stack
     DeletionPolicy: Delete
@@ -1143,9 +1196,33 @@ Outputs:
     Description: "Default execute-api endpoint of the InventoryHttpApi HTTP API"
     Value: !GetAtt InventoryHttpApi.Outputs.HttpApiEndpoint
 
-  InventoryApiInvokeUrl:
-    Description: "Invoke URL of the inventory API on the custom domain, with the stage appended (for example, https://<domain>/v1)"
-    Value: !Sub "${InventoryCustomDomain.Outputs.CustomDomainUrl}/${StageName}"
+  ApiCustomDomainUrl:
+    Description: "HTTPS URL of the API custom domain"
+    Value: !GetAtt InventoryCustomDomain.Outputs.CustomDomainUrl
+
+  ApiCustomDomainRegionalDomainName:
+    Description: "Regional API Gateway domain name that the API alias record points to"
+    Value: !GetAtt InventoryCustomDomain.Outputs.CustomDomainRegionalDomainName
+
+  AmplifyAppId:
+    Description: "ID of the Amplify app created by the nested stack (used by the zip deploy script)"
+    Value: !GetAtt AmplifyFrontend.Outputs.AppId
+
+  AmplifyAppArn:
+    Description: "ARN of the Amplify app created by the nested stack"
+    Value: !GetAtt AmplifyFrontend.Outputs.AppArn
+
+  AmplifyDefaultDomain:
+    Description: "Default Amplify domain of the app created by the nested stack"
+    Value: !GetAtt AmplifyFrontend.Outputs.DefaultDomain
+
+  AmplifyBranchUrl:
+    Description: "URL of the Amplify deployment branch"
+    Value: !GetAtt AmplifyFrontend.Outputs.BranchUrl
+
+  ApiInvokeUrl:
+    Description: "Invoke URL of the inventory API stage on the default execute-api endpoint"
+    Value: !GetAtt InventoryHttpApiStage.Outputs.InvokeUrl
 
   InventoryGetItemUrl:
     Description: "Invoke URL for GET /inventory"
