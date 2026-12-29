@@ -307,6 +307,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 ---
 
+## Credits
+
+This project is an implementation of Lucy Wang's **Zero to Cloud: 5 AWS Cloud Projects to Become a Solutions Architect** project, **[Serverless Inventory Management on AWS (Performance Efficiency Pillar)](https://learn.zerotocloud.co/courses/5-aws-cloud-projects-to-become-a-solutions-architect/lectures/62850080)**.
+
+---
+
 ## License
 
 MIT
