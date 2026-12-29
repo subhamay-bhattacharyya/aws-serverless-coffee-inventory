@@ -1,5 +1,9 @@
 {
   "Environment": "devl",
   "ProjectName": "proj-ztc",
-  "CiSuffix": ""
+  "CiSuffix": "",
+  "CustomDomainBaseDomainName": "aws-projects.space",
+  "CustomDomainSubDomainName": "coffee-inventory-api",
+  "CustomDomainHostedZoneId": "Z0019965XN60B1DQFBPF",
+  "StageName": "v1"
 }
