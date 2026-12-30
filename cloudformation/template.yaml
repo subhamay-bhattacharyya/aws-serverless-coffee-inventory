@@ -3,7 +3,10 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Root CloudFormation template for the Serverless Coffee Inventory application. Creates:
    - DynamoDB table for inventory data, with streams and optional KMS encryption
-   (Lambda and HTTP API resources are commented out.)
+   - CloudWatch log groups, IAM roles and Lambda functions for GET, POST, PUT and DELETE
+   - HTTP API with GET, POST, PUT and DELETE routes, and a v1 stage
+   - ACM certificate and API Gateway custom domain with a Route 53 alias record
+   - Amplify app and branch that host the React frontend
 
 Metadata:
   AWS::CloudFormation::Interface:
